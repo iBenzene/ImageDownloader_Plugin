@@ -109,7 +109,8 @@ class PreheatService {
 
             if (targetSaved) {
                 savedLinksManager.updatePreheatResult(targetSaved.id, {
-                    state: 'preheating'
+                    state: 'preheating',
+                    taskId: options.taskId
                 });
             }
 

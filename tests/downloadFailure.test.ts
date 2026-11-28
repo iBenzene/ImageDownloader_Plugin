@@ -167,7 +167,7 @@ test('Preheat failures stay pending during retry and clear on success; ignored f
     }
 });
 
-test('Viewing and collapsing preheat failures keep badges; ignoring updates persisted state', async () => {
+test('Later hides the reminder for this page without clearing the pending failure', async () => {
     const browser = new Window({ url: 'https://www.xiaohongshu.com/' });
     const original = new Map<string, PropertyDescriptor | undefined>();
     for (const key of ['window', 'document']) {
@@ -180,9 +180,9 @@ test('Viewing and collapsing preheat failures keep badges; ignoring updates pers
     }
     try {
         storage.setTasks([{ ...failedTask(), type: 'preheat' }]);
-        const ui = new BenbenPluginUI();
+        let ui = new BenbenPluginUI();
         ui.init();
-        const root =
+        let root =
             browser.document.getElementById('benben-xhs-host')!.shadowRoot!;
         const click = (action: string) =>
             root
@@ -193,11 +193,39 @@ test('Viewing and collapsing preheat failures keep badges; ignoring updates pers
             root.querySelector('.bb-failure-toast strong')!.textContent!,
             /失败/
         );
-        click('dismiss-failure-toast');
-        assert.ok(root.querySelector('.bb-failure-reminder'));
-        assert.equal(taskQueue.getUnresolvedTasks().length, 1);
         click('view-task-failures');
-        assert.ok(root.querySelector('.bb-failure-banner'));
+        assert.equal(root.querySelector('.bb-failure-toast'), null);
+        assert.ok(root.querySelector('[data-action="show-all-tasks"]'));
+        ui.closePanel();
+        assert.ok(root.querySelector('.bb-failure-toast'));
+        assert.equal(root.querySelector('.bb-failure-reminder'), null);
+
+        ui.openPanel('saved');
+        assert.ok(root.querySelector('.bb-panel .bb-failure-toast'));
+        assert.equal(root.querySelectorAll('.bb-failure-toast').length, 1);
+        assert.equal(root.querySelector('.bb-failure-banner'), null);
+        click('dismiss-failure-toast');
+        assert.equal(root.querySelector('.bb-failure-toast'), null);
+        assert.equal(root.querySelector('.bb-failure-banner'), null);
+        assert.equal(root.querySelector('.bb-failure-count')?.textContent, '1');
+        ui.closePanel();
+        assert.equal(root.querySelector('.bb-failure-toast'), null);
+        assert.equal(root.querySelector('.bb-failure-reminder'), null);
+        assert.equal(taskQueue.getUnresolvedTasks().length, 1);
+
+        const restored = new browser.Event('pageshow');
+        Object.defineProperty(restored, 'persisted', { value: true });
+        browser.dispatchEvent(restored);
+        assert.ok(root.querySelector('.bb-failure-toast'));
+
+        click('dismiss-failure-toast');
+        browser.document.getElementById('benben-xhs-host')!.remove();
+        ui = new BenbenPluginUI();
+        ui.init();
+        root = browser.document.getElementById('benben-xhs-host')!.shadowRoot!;
+        assert.ok(root.querySelector('.bb-failure-toast'));
+        click('view-task-failures');
+        assert.ok(root.querySelector('[data-action="show-all-tasks"]'));
         assert.equal(taskQueue.getUnresolvedTasks().length, 1);
         assert.equal(
             root.querySelector('[data-action="toggle-unresolved-tasks"]'),
@@ -217,7 +245,10 @@ test('Viewing and collapsing preheat failures keep badges; ignoring updates pers
         );
         click('view-task-failures');
         click('ignore-task-failure');
-        assert.equal(root.querySelector('.bb-failure-banner'), null);
+        assert.equal(
+            root.querySelector('[data-action="show-all-tasks"]'),
+            null
+        );
         assert.equal(root.querySelector('.bb-failure-count'), null);
         assert.equal(storage.getTasks()[0].downloadFailurePending, false);
         assert.equal(

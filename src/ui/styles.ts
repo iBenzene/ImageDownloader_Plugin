@@ -19,7 +19,7 @@ export const SHADOW_STYLES = `
     font-size: 11px;
     line-height: 1;
 }
-.bb-failure-toast, .bb-failure-reminder {
+.bb-failure-toast {
     position: fixed;
     right: 24px;
     bottom: 24px;
@@ -40,6 +40,13 @@ export const SHADOW_STYLES = `
     color: var(--bb-text);
     box-shadow: var(--bb-shadow-sm);
 }
+.bb-panel > .bb-failure-toast {
+    position: static;
+    flex-shrink: 0;
+    width: auto;
+    max-width: none;
+    margin: 12px 12px 0;
+}
 .bb-failure-toast strong { font-size: 14px; }
 .bb-failure-detail {
     margin-top: 6px;
@@ -59,17 +66,6 @@ export const SHADOW_STYLES = `
     font-weight: 600;
 }
 .bb-failure-actions { display: flex; gap: 8px; margin-top: 12px; }
-.bb-failure-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 12px;
-    padding: 8px 12px;
-    border-radius: 6px;
-    background: var(--bb-danger-soft);
-    color: var(--bb-danger);
-}
 :host {
     all: initial;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
@@ -670,6 +666,36 @@ button, input, select, textarea {
     gap: 6px;
 }
 
+.bb-card-located {
+    border-color: var(--bb-accent);
+    background: var(--bb-accent-soft);
+    box-shadow: inset 3px 0 0 var(--bb-accent);
+}
+.bb-task-view {
+    color: var(--bb-accent-text);
+    border-color: var(--bb-accent);
+}
+.bb-task-links {
+    display: grid;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--bb-border);
+}
+.bb-task-link {
+    min-width: 0;
+    padding: 8px;
+    border-radius: 6px;
+    background: var(--bb-bg-subtle);
+}
+.bb-task-link-heading, .bb-task-link-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.bb-task-link-heading .bb-card-url { flex: 1 1 0; min-width: 0; }
+.bb-task-link-actions { margin-top: 6px; }
+.bb-task-link-reason { font-size: 11px; color: var(--bb-text-secondary); }
 .bb-card-top {
     display: flex;
     align-items: flex-start;

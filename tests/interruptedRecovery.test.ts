@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { STORAGE_KEYS } from '../src/constants';
 import { getGmBridge, resetGmBridge } from '../src/gmAdapter';
-import { savedLinksManager } from '../src/savedLinks';
+import { savedLinksManager, toSavedLinkAPI } from '../src/savedLinks';
 import { CURRENT_TAB_ID, storage } from '../src/storage';
 import { taskQueue } from '../src/taskQueue';
 import { TaskItem } from '../src/types';
@@ -128,6 +128,115 @@ test('Orphan preheating records become actionable failed tasks only once', () =>
     assert.equal(taskQueue.getUnresolvedTasks().length, 1);
     taskQueue.recoverInterruptedTasks();
     assert.equal(storage.getTasks().length, 1);
+});
+
+test('Prior completed and cancelled tasks do not suppress an interrupted attempt', () => {
+    const [item] = savedLinksManager.addLinks([url], '小红书图片下载器');
+    storage.setTasks([
+        {
+            ...runningTask(Date.now()),
+            id: 'old-cancelled',
+            status: 'cancelled'
+        },
+        { ...runningTask(Date.now()), id: 'old-completed', status: 'completed' }
+    ]);
+    savedLinksManager.updatePreheatResult(item.id, {
+        state: 'preheating',
+        taskId: 'missing-attempt'
+    });
+
+    taskQueue.recoverInterruptedTasks();
+    const [failure] = taskQueue.getUnresolvedTasks();
+    assert.equal(failure?.savedLinkId, item.id);
+    assert.equal(failure.message, '预热中断');
+    assert.equal(taskQueue.getTaskById('old-cancelled')?.status, 'cancelled');
+    assert.equal(taskQueue.getTaskById('old-completed')?.status, 'completed');
+
+    storage.setTasks([]);
+    taskQueue.recoverInterruptedTasks();
+    taskQueue.recoverInterruptedTasks();
+    assert.deepEqual(
+        taskQueue.getUnresolvedTasks().map(task => task.id),
+        [failure.id]
+    );
+
+    taskQueue.ignoreFailure(failure.id);
+    storage.setTasks([]);
+    taskQueue.recoverInterruptedTasks();
+    assert.equal(taskQueue.getUnresolvedTasks().length, 0);
+
+    savedLinksManager.updatePreheatResult(item.id, {
+        state: 'preheating',
+        taskId: 'new-attempt'
+    });
+    taskQueue.recoverInterruptedTasks();
+    const [newFailure] = taskQueue.getUnresolvedTasks();
+    assert.ok(newFailure);
+    assert.notEqual(newFailure.id, failure.id);
+});
+
+for (const state of ['interrupted', 'failed']) {
+    test(`Legacy ${state} favorite with no task gets one reminder`, () => {
+        const [item] = savedLinksManager.addLinks([url], '小红书图片下载器');
+        const key = `benben_${storage.getActiveNamespace()}_saved_links`;
+        getGmBridge().setValue(key, [
+            { ...item, preheatError: '预热中断', preheatState: state }
+        ]);
+
+        taskQueue.recoverInterruptedTasks();
+        taskQueue.recoverInterruptedTasks();
+        const failures = taskQueue.getUnresolvedTasks();
+        assert.equal(failures.length, 1);
+        assert.equal(failures[0].savedLinkId, item.id);
+    });
+}
+
+test('Sync echo of existing cache does not erase a failure before recovery', () => {
+    const [item] = savedLinksManager.addLinks([url], '小红书图片下载器');
+    const cached = savedLinksManager.updatePreheatResult(item.id, {
+        cachedUrls: ['https://s3.example.com/old.jpg'],
+        state: 'preheated'
+    })!;
+    savedLinksManager.updatePreheatResult(item.id, {
+        state: 'preheating',
+        taskId: 'lost'
+    });
+    savedLinksManager.updatePreheatResult(item.id, {
+        error: '预热中断',
+        state: 'failed'
+    });
+
+    savedLinksManager.mergeRemoteRecords([toSavedLinkAPI(cached)]);
+    taskQueue.recoverInterruptedTasks();
+    assert.equal(taskQueue.getUnresolvedTasks().length, 1);
+    assert.deepEqual(
+        savedLinksManager.getItemById(item.id)?.cachedUrls,
+        cached.cachedUrls
+    );
+});
+
+test('A tracked preheat failure with its original task has one reminder', () => {
+    const [item] = savedLinksManager.addLinks([url], '小红书图片下载器');
+    const task = runningTask(Date.now());
+    savedLinksManager.updatePreheatResult(item.id, {
+        state: 'preheating',
+        taskId: task.id
+    });
+    savedLinksManager.updatePreheatResult(item.id, {
+        error: '媒体缓存失败',
+        state: 'failed'
+    });
+    storage.setTasks([{ ...task, status: 'failed' }]);
+
+    taskQueue.recoverInterruptedTasks();
+    assert.deepEqual(
+        taskQueue.getUnresolvedTasks().map(task => task.id),
+        [task.id]
+    );
+    taskQueue.ignoreFailure(task.id);
+    storage.setTasks([]);
+    taskQueue.recoverInterruptedTasks();
+    assert.equal(taskQueue.getUnresolvedTasks().length, 0);
 });
 
 test('Late preheat response cannot overwrite a task or favorite marked failed after interruption', async () => {

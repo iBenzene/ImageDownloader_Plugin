@@ -154,6 +154,7 @@ class DownloadService {
         isCurrent?: () => boolean;
         signal?: AbortSignal;
         onProgress?: (p: NoteDownloadProgress) => void;
+        onHistoryRecorded?: (id: string) => void;
     }): Promise<NoteDownloadOutcome> {
         const currentNoteIndex = options.currentNoteIndex ?? 1;
         const totalNoteCount = options.totalNoteCount ?? 1;
@@ -322,8 +323,7 @@ class DownloadService {
                         err instanceof Error ? err.message : String(err);
                     const errMsg = `【${currentNoteIndex} / ${totalNoteCount}】${rawErr}`;
                     this.recordOutcomeToHistoryAndSaved({
-                        downloaderType: options.downloaderType,
-                        isCurrent: options.isCurrent,
+                        ...options,
                         isSuccess: false,
                         mediaCount: 0,
                         savedLinkId: matchedSaved?.id,
@@ -358,8 +358,7 @@ class DownloadService {
         if (subTasks.length === 0) {
             const emptyMsg = `[${currentNoteIndex} / ${totalNoteCount}] 未提取到图片或视频的链接`;
             this.recordOutcomeToHistoryAndSaved({
-                downloaderType: options.downloaderType,
-                isCurrent: options.isCurrent,
+                ...options,
                 isSuccess: false,
                 mediaCount: 0,
                 savedLinkId: matchedSaved?.id,
@@ -516,8 +515,7 @@ class DownloadService {
 
         // 落地记录至下载历史并更新本地收藏记录的状态
         this.recordOutcomeToHistoryAndSaved({
-            downloaderType: options.downloaderType,
-            isCurrent: options.isCurrent,
+            ...options,
             isSuccess: allCompleted,
             mediaCount: completedLogicalCount,
             savedLinkId: matchedSaved?.id,
@@ -593,6 +591,7 @@ class DownloadService {
 
     private recordOutcomeToHistoryAndSaved(options: {
         isCurrent?: () => boolean;
+        onHistoryRecorded?: (id: string) => void;
         url: string;
         downloaderType: AllDownloaderType;
         savedLinkId?: string;
@@ -600,12 +599,13 @@ class DownloadService {
         mediaCount: number;
     }): void {
         if (options.isCurrent?.() === false) return;
-        historyManager.addRecord({
+        const history = historyManager.addRecord({
             downloaderType: options.downloaderType,
             isSuccess: options.isSuccess,
             mediaCount: options.mediaCount,
             url: options.url
         });
+        options.onHistoryRecorded?.(history.id);
 
         if (options.savedLinkId) {
             savedLinksManager.updateStatus(

@@ -80,8 +80,14 @@ export const fromSavedLinkAPI = (
             : 'none';
     const hasRemoteCache =
         Array.isArray(api.cached_urls) && api.cached_urls.length > 0;
+    const hasNewRemoteCache =
+        hasRemoteCache &&
+        (api.cached_urls!.length !== existingLocal?.cachedUrls?.length ||
+            api.cached_urls!.some(
+                (url, index) => url !== existingLocal.cachedUrls?.[index]
+            ));
     const preserveLocalAttempt =
-        !hasRemoteCache &&
+        !hasNewRemoteCache &&
         !api.is_deleted &&
         !existingLocal?.isDeleted &&
         existingLocal?.url === api.url &&
@@ -110,6 +116,9 @@ export const fromSavedLinkAPI = (
         isDeleted: Boolean(api.is_deleted),
         isDirty: false,
         metadata: api.metadata ?? null,
+        preheatAttempt: preserveLocalAttempt
+            ? existingLocal!.preheatAttempt
+            : undefined,
         preheatError: preserveLocalAttempt ? existingLocal!.preheatError : null,
         preheatState,
         status,
@@ -514,7 +523,7 @@ class SavedLinksManager {
     public updatePreheatResult(
         id: string,
         result:
-            | { state: 'preheating' }
+            | { state: 'preheating'; taskId?: string }
             | { state: 'preheated'; cachedUrls: string[] }
             | { state: 'failed'; error: string }
             | { state: 'unpreheated' }
@@ -529,6 +538,7 @@ class SavedLinksManager {
         if (result.state === 'preheating') {
             items[idx] = {
                 ...current,
+                preheatAttempt: { id: generateUUID(), taskId: result.taskId },
                 preheatError: null,
                 preheatState: 'preheating'
             };
@@ -537,6 +547,7 @@ class SavedLinksManager {
                 ...current,
                 cachedUrls: result.cachedUrls,
                 isDirty: true,
+                preheatAttempt: undefined,
                 preheatError: null,
                 preheatState: 'preheated',
                 updatedAt: toIso8601WithMs()
@@ -545,12 +556,16 @@ class SavedLinksManager {
             // 预热未成功时不破坏已有收藏记录, 仅登记失败原因
             items[idx] = {
                 ...current,
+                preheatAttempt: current.preheatAttempt || {
+                    id: generateUUID()
+                },
                 preheatError: result.error,
                 preheatState: result.state
             };
         } else {
             items[idx] = {
                 ...current,
+                preheatAttempt: undefined,
                 preheatError: null,
                 preheatState: 'unpreheated'
             };

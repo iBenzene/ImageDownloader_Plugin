@@ -59,6 +59,8 @@ export interface SavedLinkItem {
     preheatState?: PreheatState;
     /** 预热失败时的错误原因 */
     preheatError?: string | null;
+    /** 持久化本次预热与提醒的关联, 队列记录丢失后仍可恢复 */
+    preheatAttempt?: { id: string; taskId?: string; ignored?: boolean };
 }
 
 /** 服务端收藏同步接口单条数据传输模型, 对齐 SavedLinkItemAPI */
@@ -188,6 +190,13 @@ export type TaskType = 'save' | 'preheat' | 'download' | 'sync';
 export type TaskStatus =
     'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
 
+/** 单条笔记的任务记录关联 */
+export interface TaskNoteResult {
+    savedLinkId?: string;
+    historyId?: string;
+    error?: string;
+}
+
 /** 统一调度任务模型 */
 export interface TaskItem {
     /** 下载与预热共用失败提醒状态, 保留原字段名以兼容已保存的处理结果 */
@@ -198,6 +207,7 @@ export interface TaskItem {
     type: TaskType;
     title: string;
     urls: string[];
+    noteResults?: TaskNoteResult[];
     downloaderType: AllDownloaderType;
     savedLinkId?: string;
     /** 是否强制穿透缓存重新解析下载 */

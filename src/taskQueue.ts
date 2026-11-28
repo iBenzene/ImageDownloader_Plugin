@@ -7,7 +7,13 @@ import { preheatService } from './preheat';
 import { savedLinksManager } from './savedLinks';
 import { CURRENT_TAB_ID, storage } from './storage';
 import { syncCoordinator } from './sync';
-import { AllDownloaderType, TaskItem, TaskStatus, TaskType } from './types';
+import {
+    AllDownloaderType,
+    SavedLinkItem,
+    TaskItem,
+    TaskStatus,
+    TaskType
+} from './types';
 import {
     extractLocalContentKey,
     generateUUID,
@@ -85,7 +91,7 @@ class TaskQueueManager {
     public recoverInterruptedTasks(): number {
         const tasks = storage.getTasks();
         const lease = storage.getLease(this.getLeaseKey());
-        let recoveredCount = 0;
+        const interruptedIds = new Set<string>();
         const now = toIso8601WithMs();
 
         for (let i = 0; i < tasks.length; i++) {
@@ -130,76 +136,141 @@ class TaskQueueManager {
                     };
                     this.suspectedTasks.delete(suspectKey);
                     this.activeAbortControllers.get(task.id)?.abort();
-                    recoveredCount++;
+                    interruptedIds.add(task.id);
                 }
             }
         }
 
+        const recoveredCount = interruptedIds.size;
         if (recoveredCount > 0) {
             storage.setTasks(tasks);
             logger.warn(
                 `恢复任务队列，已将 ${recoveredCount} 个失联任务标记为失败`
             );
         }
-        this.repairPreheatStates(tasks);
+        this.repairPreheatStates(tasks, interruptedIds);
         return recoveredCount;
     }
 
-    private repairPreheatStates(tasks: TaskItem[]): void {
-        let added = false;
-        for (const item of savedLinksManager.getVisibleItems()) {
-            if (item.preheatState !== 'preheating') continue;
-            const hasActiveTask = tasks.some(
-                task =>
-                    task.type === 'preheat' &&
-                    (task.status === 'running' || task.status === 'pending') &&
-                    (task.savedLinkId === item.id ||
-                        task.urls.includes(item.url))
-            );
-            if (!hasActiveTask) {
-                savedLinksManager.updatePreheatResult(item.id, {
-                    error: '预热中断',
-                    state: 'failed'
-                });
-                if (
-                    !tasks.some(
-                        task =>
-                            task.type === 'preheat' &&
-                            (task.savedLinkId === item.id ||
-                                task.urls.includes(item.url))
-                    )
-                ) {
-                    const now = toIso8601WithMs();
-                    tasks.unshift({
-                        completedMediaCount: 0,
-                        createdAt: now,
-                        currentMediaIndex: 0,
-                        currentNoteIndex: 1,
-                        downloaderType: item.downloaderType,
-                        downloadFailureId: generateUUID(),
-                        downloadFailurePending: true,
-                        id: generateUUID(),
-                        mediaSubTasks: [],
-                        message: '预热中断',
-                        savedLinkId: item.id,
-                        status: 'failed',
-                        title: '预热资源',
-                        totalMediaCount: 0,
-                        totalNoteCount: 1,
-                        type: 'preheat',
-                        updatedAt: now,
-                        urls: [item.url]
-                    });
-                    added = true;
-                }
+    private matchesSavedPreheat(task: TaskItem, item: SavedLinkItem): boolean {
+        return (
+            task.type === 'preheat' &&
+            task.downloaderType === item.downloaderType &&
+            ((!!task.savedLinkId && isSameId(task.savedLinkId, item.id)) ||
+                this.taskMatchesUrl(task, item.url))
+        );
+    }
+
+    private recoveredPreheatId(item: SavedLinkItem): string {
+        return `preheat-recovery:${item.id.toLowerCase()}:${item.preheatAttempt?.id ?? 'legacy'}`;
+    }
+
+    /** 按本次执行恢复失败提醒, 避免旧任务覆盖收藏中的失败 */
+    private repairPreheatStates(
+        tasks: TaskItem[],
+        interruptedIds: ReadonlySet<string>
+    ): void {
+        const items = storage.getSavedLinks();
+        let savedChanged = false;
+        let tasksChanged = false;
+        for (const [index, item] of items.entries()) {
+            const wasPreheating = item.preheatState === 'preheating';
+            if (
+                item.isDeleted ||
+                (!wasPreheating && item.preheatState !== 'failed')
+            ) {
+                continue;
             }
+            const attempt = item.preheatAttempt;
+            if (attempt?.ignored && !wasPreheating) continue;
+
+            const recoveryId = this.recoveredPreheatId(item);
+            const related = tasks.filter(task =>
+                this.matchesSavedPreheat(task, item)
+            );
+            const current = related.find(
+                task => task.id === recoveryId || task.id === attempt?.taskId
+            );
+            const isActive = (task: TaskItem) =>
+                task.status === 'running' || task.status === 'pending';
+            if (
+                current
+                    ? isActive(current)
+                    : !attempt?.taskId && related.some(isActive)
+            ) {
+                continue;
+            }
+
+            const reason = wasPreheating
+                ? '预热中断'
+                : item.preheatError || '预热失败';
+            const failed =
+                (current?.status === 'failed' ? current : undefined) ??
+                (!attempt?.taskId
+                    ? related.find(
+                          task =>
+                              task.status === 'failed' &&
+                              (interruptedIds.has(task.id) ||
+                                  (!wasPreheating &&
+                                      (task.error === reason ||
+                                          task.message.includes(reason) ||
+                                          (reason === '预热中断' &&
+                                              task.error ===
+                                                  '页面关闭或刷新，任务中断'))))
+                      )
+                    : undefined);
+            const taskId = failed?.id ?? recoveryId;
+            const ignored = failed?.downloadFailurePending === false;
+            if (
+                wasPreheating ||
+                attempt?.taskId !== taskId ||
+                Boolean(attempt?.ignored) !== ignored
+            ) {
+                items[index] = {
+                    ...item,
+                    preheatAttempt: {
+                        id: attempt?.id ?? 'legacy',
+                        ignored,
+                        taskId
+                    },
+                    preheatError: reason,
+                    preheatState: 'failed'
+                };
+                savedChanged = true;
+            }
+            if (failed) continue;
+
+            const now = toIso8601WithMs();
+            tasks.unshift({
+                completedMediaCount: 0,
+                createdAt: now,
+                currentMediaIndex: 0,
+                currentNoteIndex: 1,
+                downloaderType: item.downloaderType,
+                downloadFailureId: recoveryId,
+                downloadFailurePending: true,
+                error: reason,
+                id: recoveryId,
+                mediaSubTasks: [],
+                message: reason,
+                savedLinkId: item.id,
+                status: 'failed',
+                title: '预热资源',
+                totalMediaCount: 0,
+                totalNoteCount: 1,
+                type: 'preheat',
+                updatedAt: now,
+                urls: [item.url]
+            });
+            tasksChanged = true;
         }
-        if (added) storage.setTasks(tasks);
+        if (savedChanged) storage.setSavedLinks(items);
+        if (tasksChanged) storage.setTasks(tasks);
     }
 
     private markCurrentTabTasksInterruptedOnUnload(): void {
         const tasks = storage.getTasks();
-        let changed = false;
+        const interruptedIds = new Set<string>();
         const now = toIso8601WithMs();
 
         for (let i = 0; i < tasks.length; i++) {
@@ -224,14 +295,14 @@ class TaskQueueManager {
                     status: 'failed',
                     updatedAt: now
                 };
-                changed = true;
+                interruptedIds.add(t.id);
             }
         }
 
-        if (changed) {
+        if (interruptedIds.size) {
             storage.setTasks(tasks);
         }
-        this.repairPreheatStates(tasks);
+        this.repairPreheatStates(tasks, interruptedIds);
         storage.releaseLease(this.getLeaseKey());
     }
 
@@ -259,7 +330,29 @@ class TaskQueueManager {
     }
 
     public ignoreFailure(taskId: string): void {
-        this.updateTaskState(taskId, () => ({ downloadFailurePending: false }));
+        const task = this.updateTaskState(taskId, () => ({
+            downloadFailurePending: false
+        }));
+        if (task?.type !== 'preheat') return;
+
+        const items = storage.getSavedLinks();
+        let changed = false;
+        for (const [index, item] of items.entries()) {
+            if (
+                item.isDeleted ||
+                item.preheatState !== 'failed' ||
+                !item.preheatAttempt ||
+                item.preheatAttempt.taskId !== task.id
+            ) {
+                continue;
+            }
+            items[index] = {
+                ...item,
+                preheatAttempt: { ...item.preheatAttempt, ignored: true }
+            };
+            changed = true;
+        }
+        if (changed) storage.setSavedLinks(items);
     }
 
     /** 按内容标识关联同一笔记, 保留原链接中的访问凭据 */
@@ -375,6 +468,19 @@ class TaskQueueManager {
                 identityCheckIncomplete: options.identityCheckIncomplete,
                 mediaSubTasks: [],
                 message: `已保存 ${options.urls.length} 个链接${incompleteWarning}`,
+                noteResults: options.urls.map(url => ({
+                    savedLinkId: savedItems.find(
+                        item =>
+                            item.url === url ||
+                            (item.contentKey &&
+                                item.contentKey ===
+                                    (options.resolvedContentKeys?.[url] ||
+                                        extractLocalContentKey(
+                                            url,
+                                            options.downloaderType
+                                        )))
+                    )?.id
+                })),
                 savedLinkId: savedItems[0]?.id,
                 status: 'completed',
                 title: options.title,
@@ -422,6 +528,22 @@ class TaskQueueManager {
             id: generateUUID(),
             mediaSubTasks: [],
             message: '等待执行...',
+            noteResults:
+                options.type === 'download' || options.type === 'preheat'
+                    ? options.urls.map(url => ({
+                          savedLinkId:
+                              options.type === 'preheat'
+                                  ? options.savedLinkId ||
+                                    savedLinksManager.getActiveItemByUrl(
+                                        url,
+                                        extractLocalContentKey(
+                                            url,
+                                            options.downloaderType
+                                        )
+                                    )?.id
+                                  : undefined
+                      }))
+                    : undefined,
             savedLinkId: options.savedLinkId,
             status: 'pending',
             title: options.title,
@@ -529,6 +651,9 @@ class TaskQueueManager {
                 : keepCompletedSubTasks
                   ? '等待重试失败的媒体项...'
                   : '等待重试...',
+            noteResults: Array.from(target.urls.keys(), index => ({
+                savedLinkId: target.noteResults?.[index]?.savedLinkId
+            })),
             status: 'pending',
             updatedAt: toIso8601WithMs()
         };
@@ -755,6 +880,11 @@ class TaskQueueManager {
                     message: outcome.ok
                         ? `预热成功，共缓存 ${outcome.totalCachedCount} 个资源`
                         : `预热未完成：${outcome.error || '请检查服务端 S3 配置'}`,
+                    noteResults: task.urls.map((url, index) => ({
+                        ...task.noteResults?.[index],
+                        error: outcome.failedUrls.find(item => item.url === url)
+                            ?.error
+                    })),
                     status: outcome.ok ? 'completed' : 'failed',
                     totalMediaCount: outcome.totalCachedCount
                 }));
@@ -773,6 +903,20 @@ class TaskQueueManager {
                     }
                     const url = task.urls[i];
                     const noteIdx = i + 1;
+                    const updateNote = (result: {
+                        historyId?: string;
+                        error?: string;
+                    }) =>
+                        update(previous => ({
+                            noteResults: Array.from(task.urls.keys(), index =>
+                                index === i
+                                    ? {
+                                          ...previous.noteResults?.[index],
+                                          ...result
+                                      }
+                                    : (previous.noteResults?.[index] ?? {})
+                            )
+                        }));
 
                     // 若单链接下载任务带有待重试子任务列表则传给单任务下载服务
                     const retrySubTasks =
@@ -789,6 +933,9 @@ class TaskQueueManager {
                         existingSubTasksToRetry: retrySubTasks,
                         forceReExtract: task.forceReExtract,
                         isCurrent,
+                        onHistoryRecorded: id => {
+                            updateNote({ historyId: id });
+                        },
                         onProgress: p => {
                             update(() => ({
                                 completedMediaCount: p.completedMediaCount,
@@ -816,6 +963,7 @@ class TaskQueueManager {
                         totalCompletedNotes++;
                     } else {
                         lastError = dlOutcome.error;
+                        updateNote({ error: dlOutcome.error || '下载失败' });
                         if (dlOutcome.partialSuccess) {
                             anyPartial = true;
                         }

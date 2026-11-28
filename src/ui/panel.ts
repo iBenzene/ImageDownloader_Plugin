@@ -13,12 +13,14 @@ import {
     LogLevel,
     PageNoteContext,
     PluginSettings,
+    TaskItem,
     TaskType,
     SupportedDownloaderType
 } from '../types';
 import {
     extractLocalContentKey,
     extractUrlsFromInput,
+    isSameId,
     isSupportedDownloader
 } from '../utils';
 import { pageAdapter } from '../pageAdapter';
@@ -43,6 +45,7 @@ import {
 import { SHADOW_STYLES } from './styles';
 
 type ActiveViewTab = 'saved' | 'tasks' | 'history' | 'settings' | 'logs';
+type TaskRecordTab = 'saved' | 'history';
 
 /**
  * 插件视图与交互控制中心
@@ -57,6 +60,9 @@ export class BenbenPluginUI {
     private historyKeyword = '';
     private taskFilter: TaskType | 'all' = 'all';
     private onlyUnresolvedTasks = false;
+    private expandedTaskId: string | null = null;
+    private focusedRecord: { tab: TaskRecordTab; id: string } | null = null;
+    private renderedTab: ActiveViewTab | null = null;
     private dismissedFailureIds = new Set<string>();
 
     private failureKey(
@@ -74,10 +80,21 @@ export class BenbenPluginUI {
 
     private renderFailureNotice(): string {
         const tasks = taskQueue.getUnresolvedTasks();
-        if (!tasks.length || this.isPanelOpen) return '';
-        const showToast = tasks.some(
-            task => !this.dismissedFailureIds.has(this.failureKey(task))
-        );
+        if (
+            !tasks.length ||
+            (this.isPanelOpen &&
+                this.activeTab === 'tasks' &&
+                this.onlyUnresolvedTasks)
+        ) {
+            return '';
+        }
+        if (
+            tasks.every(task =>
+                this.dismissedFailureIds.has(this.failureKey(task))
+            )
+        ) {
+            return '';
+        }
         const downloadCount = tasks.filter(
             task => task.type === 'download'
         ).length;
@@ -106,8 +123,7 @@ export class BenbenPluginUI {
                   .filter(Boolean)
                   .join('，')
             : detail;
-        return showToast
-            ? `<div class="bb-failure-toast" role="alert">
+        return `<div class="bb-failure-toast" role="alert">
                 <span class="bb-failure-icon" aria-hidden="true">!</span>
                 <div><strong>${tasks.length} 个${taskLabel}${suffix}</strong>
                 <div class="bb-failure-detail">${noticeDetail}</div>
@@ -116,8 +132,7 @@ export class BenbenPluginUI {
                   <button type="button" class="bb-btn bb-btn-sm" data-action="dismiss-failure-toast">稍后处理</button>
                 </div></div>
                 <button type="button" class="bb-icon-btn" data-action="dismiss-failure-toast" aria-label="收起提醒">✕</button>
-              </div>`
-            : `<button type="button" class="bb-btn bb-failure-reminder" data-action="view-task-failures">任务待处理 ${this.renderFailureBadge()}</button>`;
+              </div>`;
     }
     private logKeyword = '';
     private showBatchInput = false;
@@ -253,6 +268,12 @@ export class BenbenPluginUI {
             this.render();
         });
         if (typeof window !== 'undefined') {
+            window.addEventListener('pageshow', event => {
+                if (event.persisted) {
+                    this.dismissedFailureIds.clear();
+                    this.render();
+                }
+            });
             window.addEventListener('keydown', e => {
                 if (e.key === 'Escape' && this.isPanelOpen) {
                     this.closePanel();
@@ -304,6 +325,7 @@ export class BenbenPluginUI {
     public openPanel(tab: ActiveViewTab = 'saved'): void {
         this.isPanelOpen = true;
         this.activeTab = tab;
+        this.focusedRecord = null;
         this.render();
         if (tab === 'saved' || tab === 'history') {
             void syncCoordinator.syncNow({ reason: 'open_panel' });
@@ -341,15 +363,23 @@ export class BenbenPluginUI {
         const settings = storage.getSettings();
         const syncStatus = syncCoordinator.getSyncStatus();
 
+        const scrollTop =
+            this.renderedTab === this.activeTab
+                ? container.querySelector('.bb-panel-body')?.scrollTop
+                : undefined;
+        this.renderedTab = this.activeTab;
+
         const entryBarHtml = this.renderEntryBar(ctx, settings);
         const panelHtml = this.renderPanel(ctx, settings, syncStatus);
 
         container.innerHTML = `
       ${entryBarHtml}
-      ${this.renderFailureNotice()}
+      ${this.isPanelOpen ? '' : this.renderFailureNotice()}
       <div class="bb-backdrop ${this.isPanelOpen ? 'is-open' : ''}" data-action="close-panel"></div>
       ${panelHtml}
     `;
+        const body = container.querySelector('.bb-panel-body');
+        if (body && scrollTop !== undefined) body.scrollTop = scrollTop;
         const bar = container.querySelector<HTMLElement>('.bb-entry-bar');
         if (bar && !bar.hidden) {
             positionEntryBar(bar, document, window, this.entryPosition);
@@ -535,8 +565,8 @@ export class BenbenPluginUI {
           <button type="button" class="bb-tab-btn ${historyAct}" data-action="nav-tab" data-tab="history">历史</button>
         </nav>
 
+        ${this.isPanelOpen ? this.renderFailureNotice() : ''}
         <div class="bb-panel-body">
-          ${taskQueue.getUnresolvedTasks().length ? `<div class="bb-failure-banner"><span>${taskQueue.getUnresolvedTasks().length} 个任务待处理</span>${this.activeTab === 'tasks' && this.onlyUnresolvedTasks ? '<button type="button" class="bb-btn bb-btn-sm" data-action="show-all-tasks">全部任务</button>' : '<button type="button" class="bb-btn bb-btn-sm" data-action="view-task-failures">查看</button>'}</div>` : ''}
           ${this.confirmationModal ? this.renderConfirmationModal() : ''}
           ${this.duplicatePrompt ? this.renderDuplicatePrompt() : ''}
           ${contentHtml}
@@ -678,7 +708,7 @@ export class BenbenPluginUI {
                               : '';
 
                           return `
-                <div class="bb-card">
+                <div ${this.recordCardAttributes('saved', item.id)}>
                   <div class="bb-card-top">
                     <div class="bb-card-url" title="${safeUrl}">${safeUrl}</div>
                   </div>
@@ -717,6 +747,97 @@ export class BenbenPluginUI {
     `;
     }
 
+    private recordCardAttributes(tab: TaskRecordTab, id: string): string {
+        const selected =
+            this.focusedRecord?.tab === tab &&
+            isSameId(this.focusedRecord.id, id);
+        return `class="bb-card${selected ? ' bb-card-located' : ''}"${selected ? ' tabindex="-1" aria-current="true"' : ''}`;
+    }
+
+    private taskRecord(task: TaskItem, index: number) {
+        const result = task.noteResults?.[index];
+        if (task.type === 'download') {
+            const id = result?.historyId;
+            return id
+                ? historyManager
+                      .getVisibleItems()
+                      .find(item => isSameId(item.id, id))
+                : undefined;
+        }
+
+        const id =
+            result?.savedLinkId ??
+            (task.urls.length === 1 ? task.savedLinkId : undefined);
+        if (id) {
+            const item = savedLinksManager.getItemById(id);
+            return item?.isDeleted ? undefined : item;
+        }
+
+        const url = task.urls[index];
+        return savedLinksManager.getActiveItemByUrl(
+            url,
+            extractLocalContentKey(url, task.downloaderType)
+        );
+    }
+
+    private showTaskRecord(task: TaskItem, index: number): boolean {
+        const record = this.taskRecord(task, index);
+        if (!record) return false;
+
+        const tab = task.type === 'download' ? 'history' : 'saved';
+        if (tab === 'history') this.historyKeyword = '';
+        else this.savedKeyword = '';
+        this.activeTab = tab;
+        this.focusedRecord = { id: record.id, tab };
+        this.render();
+
+        const card =
+            this.shadowRoot?.querySelector<HTMLElement>('.bb-card-located');
+        card?.focus({ preventScroll: true });
+        card?.scrollIntoView?.({ block: 'center' });
+        return true;
+    }
+
+    private renderTaskLinks(task: TaskItem): string {
+        const isHistory = task.type === 'download';
+        const label = isHistory ? '查看历史' : '查看收藏';
+        const taskId = escapeHtml(task.id);
+        const rows = task.urls
+            .map((url, index) => {
+                const result = task.noteResults?.[index];
+                const record = this.taskRecord(task, index);
+                const historyFailed =
+                    record && 'isSuccess' in record && !record.isSuccess;
+                const reason =
+                    result?.error ||
+                    (task.urls.length === 1 && task.status === 'failed'
+                        ? task.error || task.message
+                        : '');
+                const failed = Boolean(reason || historyFailed);
+                return { failed, index, reason, record, url };
+            })
+            .sort((a, b) => Number(b.failed) - Number(a.failed));
+        return `<div class="bb-task-links">
+          ${rows
+              .map(
+                  ({ failed, index, reason, record, url }) => `
+            <div class="bb-task-link">
+              <div class="bb-task-link-heading">
+                ${failed ? '<span class="bb-badge bb-badge-error">失败</span>' : ''}
+                <div class="bb-card-url" title="${escapeHtml(url)}">${escapeHtml(url.split(/[?#]/, 1)[0])}</div>
+              </div>
+              ${reason ? `<div class="bb-task-link-reason">${escapeHtml(reason)}</div>` : ''}
+              <div class="bb-task-link-actions">
+                ${record ? `<button type="button" class="bb-btn bb-btn-sm" data-action="view-task-record" data-id="${taskId}" data-index="${index}">${label}</button>` : `<span class="bb-task-link-reason">${isHistory ? '找不到本次下载的历史记录' : '收藏记录不可用'}</span>`}
+                <button type="button" class="bb-btn bb-btn-sm" data-action="open-url" data-url="${escapeHtml(url)}">打开原链接</button>
+              </div>
+            </div>
+          `
+              )
+              .join('')}
+        </div>`;
+    }
+
     private renderTasksTab(): string {
         const unresolved = taskQueue.getUnresolvedTasks();
         const tasks = this.onlyUnresolvedTasks
@@ -727,6 +848,16 @@ export class BenbenPluginUI {
                 ? '<div class="bb-empty">暂无任务</div>'
                 : tasks
                       .map(task => {
+                          const canView =
+                              task.type !== 'sync' && task.urls.length > 0;
+                          const detailsOpen =
+                              canView && this.expandedTaskId === task.id;
+                          const viewLabel =
+                              task.urls.length > 1
+                                  ? `查看 ${task.urls.length} 条记录`
+                                  : task.type === 'download'
+                                    ? '查看历史'
+                                    : '查看收藏';
                           const statusBadge = renderTaskStatusBadge(task);
                           const typeLabel = renderTaskTypeLabel(task.type);
                           const cancelBtn =
@@ -793,6 +924,7 @@ export class BenbenPluginUI {
                   <div class="bb-card-footer">
                     <span class="bb-card-time">${formatRelativeDate(task.createdAt)}</span>
                     <div class="bb-card-actions">
+                      ${canView ? `<button type="button" class="bb-btn bb-btn-sm bb-task-view" data-action="view-task-links" data-id="${escapeHtml(task.id)}" aria-expanded="${detailsOpen}">${detailsOpen ? '收起' : viewLabel}</button>` : ''}
                       ${reExtractBtn}
                       ${retryBtn}
                       ${cancelBtn}
@@ -801,6 +933,7 @@ export class BenbenPluginUI {
                         data-action="remove-task" data-id="${task.id}">移除</button>
                     </div>
                   </div>
+                  ${detailsOpen ? this.renderTaskLinks(task) : ''}
                 </div>
               `;
                       })
@@ -815,6 +948,13 @@ export class BenbenPluginUI {
           <option value="save" ${this.taskFilter === 'save' ? 'selected' : ''}>收藏任务</option>
           <option value="sync" ${this.taskFilter === 'sync' ? 'selected' : ''}>同步任务</option>
         </select>
+        ${
+            unresolved.length
+                ? this.onlyUnresolvedTasks
+                    ? '<button type="button" class="bb-btn bb-btn-sm" data-action="show-all-tasks">全部任务</button>'
+                    : '<button type="button" class="bb-btn bb-btn-sm" data-action="view-task-failures">只看待处理</button>'
+                : ''
+        }
         <button type="button" class="bb-btn bb-btn-sm" data-action="clear-finished-tasks">清理已完成</button>
       </div>
       <div class="bb-card-list">${cardsHtml}</div>
@@ -846,7 +986,7 @@ export class BenbenPluginUI {
                           );
 
                           return `
-                <div class="bb-card">
+                <div ${this.recordCardAttributes('history', item.id)}>
                   <div class="bb-card-top">
                     <div class="bb-card-url" title="${safeUrl}">${safeUrl}</div>
                   </div>
@@ -1038,6 +1178,7 @@ export class BenbenPluginUI {
             this.render();
             return;
         }
+
         if (action === 'view-task-failures') {
             this.onlyUnresolvedTasks = true;
             this.openPanel('tasks');
@@ -1195,6 +1336,13 @@ export class BenbenPluginUI {
             if (!item) {
                 return;
             }
+            const task = item.preheatAttempt?.taskId
+                ? taskQueue.getTaskById(item.preheatAttempt.taskId)
+                : undefined;
+            if (task?.status === 'failed' && task.urls.length === 1) {
+                taskQueue.retryTask(task.id);
+                return;
+            }
             taskQueue.enqueueTask({
                 downloaderType: item.downloaderType,
                 savedLinkId: item.id,
@@ -1283,6 +1431,30 @@ export class BenbenPluginUI {
             if (id) {
                 taskQueue.cancelTask(id);
             }
+            return;
+        }
+
+        if (action === 'view-task-links' || action === 'view-task-record') {
+            const id = target.getAttribute('data-id');
+            const task = id ? taskQueue.getTaskById(id) : undefined;
+            if (!task || task.type === 'sync') return;
+            if (
+                this.expandedTaskId === task.id &&
+                action === 'view-task-links'
+            ) {
+                this.expandedTaskId = null;
+            } else {
+                const index = Number(target.getAttribute('data-index') ?? '0');
+                if (
+                    (action === 'view-task-record' || task.urls.length === 1) &&
+                    task.urls[index] &&
+                    this.showTaskRecord(task, index)
+                ) {
+                    return;
+                }
+                this.expandedTaskId = task.id;
+            }
+            this.render();
             return;
         }
 

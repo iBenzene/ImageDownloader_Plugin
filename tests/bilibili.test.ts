@@ -113,8 +113,10 @@ test('Bilibili downloads use the server and produce video subtasks', async () =>
         bytesTransferred: 1024,
         confirmedByManager: true
     });
+    const historyIds: string[] = [];
     const result = await downloadService.downloadSingleNote({
         downloaderType: '哔哩哔哩视频下载器',
+        onHistoryRecorded: id => historyIds.push(id),
         url: `${videoUrl}?p=2`
     });
     assert.equal(result.ok, true);
@@ -139,10 +141,17 @@ test('Bilibili downloads use the server and produce video subtasks', async () =>
     const cached = await downloadService.downloadSingleNote({
         cachedUrls: preheated.cachedUrlsBySourceUrl[videoUrl],
         downloaderType: '哔哩哔哩视频下载器',
+        onHistoryRecorded: id => historyIds.push(id),
         url: videoUrl
     });
     assert.equal(cached.ok, true);
     assert.equal(cached.usedCachedUrls, true);
+    assert.equal(historyIds.length, 2);
+    assert.notEqual(historyIds[0], historyIds[1]);
+    assert.deepEqual(
+        storage.getHistoryItems().map(item => item.id),
+        [...historyIds].reverse()
+    );
     assert.equal(
         requests.length,
         2,
