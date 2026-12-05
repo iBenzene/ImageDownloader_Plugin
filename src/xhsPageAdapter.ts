@@ -112,6 +112,12 @@ export const extractNoteInfoFromInitialState = (
     };
 };
 
+const detectionMessages = {
+    image: '已识别为图文笔记',
+    livePhoto: '已识别为实况图片笔记',
+    video: '已识别为视频笔记'
+};
+
 /**
  * 依据笔记内部数据与界面特征综合推导下载器分类
  * 当无法达到高置信度时返回 null 由用户人工裁决, 杜绝静默分类失误
@@ -131,13 +137,13 @@ export const determineXhsDownloaderType = (input: {
         if (stateInfo.hasVideo) {
             return {
                 downloader: '小红书视频下载器',
-                reason: '已识别为视频笔记'
+                reason: detectionMessages.video
             };
         }
         if (stateInfo.hasLivePhoto) {
             return {
                 downloader: '小红书实况图片下载器',
-                reason: '已识别包含实况图片'
+                reason: detectionMessages.livePhoto
             };
         }
         if (
@@ -146,7 +152,7 @@ export const determineXhsDownloaderType = (input: {
         ) {
             return {
                 downloader: '小红书图片下载器',
-                reason: `已识别为图文笔记 (${stateInfo.imageCount} 张)`
+                reason: detectionMessages.image
             };
         }
     }
@@ -156,13 +162,13 @@ export const determineXhsDownloaderType = (input: {
         if (domSignals.hasLiveBadge) {
             return {
                 downloader: '小红书实况图片下载器',
-                reason: '已从页面实况标识识别为实况图片'
+                reason: detectionMessages.livePhoto
             };
         }
         if (domSignals.hasVideoPlayer && !domSignals.hasImageCarousel) {
             return {
                 downloader: '小红书视频下载器',
-                reason: '已从页面视频播放器识别为视频笔记'
+                reason: detectionMessages.video
             };
         }
         if (
@@ -172,7 +178,7 @@ export const determineXhsDownloaderType = (input: {
         ) {
             return {
                 downloader: '小红书图片下载器',
-                reason: '已识别为图文笔记'
+                reason: detectionMessages.image
             };
         }
     }
@@ -180,7 +186,7 @@ export const determineXhsDownloaderType = (input: {
     // 无法精准区分时交付用户显式决定
     return {
         downloader: null,
-        reason: '未能可靠判断媒体类型，请手动选择「图片 / 视频 / 实况」'
+        reason: '请选择笔记的媒体类型'
     };
 };
 

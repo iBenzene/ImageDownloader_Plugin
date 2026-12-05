@@ -218,7 +218,7 @@ test('Entry bar status transitions from detection reason to progress and final r
             root.querySelector<HappyHTMLElement>('.bb-entry-status')!;
 
         // 1. 初始识别态
-        assert.equal(statusEl().textContent?.trim(), '已识别包含实况图片');
+        assert.equal(statusEl().textContent?.trim(), '已识别为实况图片笔记');
         assert.equal(statusEl().classList.contains('is-ok'), false);
 
         // 2. 点击收藏触发预热进度 -> 预热结果
@@ -254,7 +254,7 @@ test('Entry bar status transitions from detection reason to progress and final r
         storage.setSavedLinks(
             savedItems.map(item => ({ ...item, isDeleted: true }))
         );
-        assert.equal(statusEl().textContent?.trim(), '已识别包含实况图片');
+        assert.equal(statusEl().textContent?.trim(), '已识别为实况图片笔记');
         storage.setSavedLinks(savedItems);
         storage.setTasks(savedTasks);
         // 3. 点击下载（强制无缓存实时解析路径）验证下载进度 -> 下载结果

@@ -82,7 +82,7 @@ test('extractNoteInfoFromInitialState handles video notes and live photos', () =
 test('determineXhsDownloaderType returns null when uncertain to prevent silent misclassification', () => {
     const result = determineXhsDownloaderType({});
     assert.equal(result.downloader, null);
-    assert.ok(result.reason.includes('手动选择'));
+    assert.equal(result.reason, '请选择笔记的媒体类型');
 });
 
 test('resolveFullNoteUrlFromPage retains xsec_token', () => {

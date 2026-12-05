@@ -21,6 +21,7 @@ import {
     generateUUID,
     getIdentityPlatform,
     isSameId,
+    isTwitterDownloader,
     parseTimestampMs,
     toIso8601WithMs
 } from './utils';
@@ -191,6 +192,7 @@ class SavedLinksManager {
         const ns = storage.getActiveNamespace();
         const resolvedCache = storage.getResolvedContentKeysCache(ns);
         const platform = getIdentityPlatform(downloaderType);
+        const isTwitter = isTwitterDownloader(downloaderType);
         const visibleItems = this.getVisibleItems();
 
         if (platform) {
@@ -295,8 +297,11 @@ class SavedLinksManager {
         const savedUrlSet = new Set(latestVisible.map(i => i.url));
         const savedKeyMap = new Map<string, string>();
         for (const item of latestVisible) {
-            if (item.contentKey) {
-                savedKeyMap.set(item.contentKey, item.url);
+            const key = isTwitter
+                ? extractLocalContentKey(item.url, item.downloaderType)
+                : item.contentKey;
+            if (key) {
+                savedKeyMap.set(key, item.url);
             }
         }
 
@@ -305,9 +310,9 @@ class SavedLinksManager {
         const duplicates: DuplicateDetail[] = [];
 
         for (const url of urls) {
+            const localKey = extractLocalContentKey(url, downloaderType);
             const key =
-                resolvedCache[url] ||
-                extractLocalContentKey(url, downloaderType) ||
+                (isTwitter ? localKey : resolvedCache[url] || localKey) ||
                 undefined;
             if (key && !resolvedCache[url]) {
                 resolvedCache[url] = key;
@@ -320,7 +325,7 @@ class SavedLinksManager {
                     reason: 'same_url_saved',
                     url
                 });
-            } else if (platform && key && savedKeyMap.has(key)) {
+            } else if ((platform || isTwitter) && key && savedKeyMap.has(key)) {
                 duplicates.push({
                     contentKey: key,
                     matchedUrl: savedKeyMap.get(key),
@@ -334,7 +339,11 @@ class SavedLinksManager {
                     reason: 'same_url_batch',
                     url
                 });
-            } else if (platform && key && batchSeenKeys.has(key)) {
+            } else if (
+                (platform || isTwitter) &&
+                key &&
+                batchSeenKeys.has(key)
+            ) {
                 duplicates.push({
                     contentKey: key,
                     matchedUrl: batchSeenKeys.get(key),
@@ -377,6 +386,7 @@ class SavedLinksManager {
         const items = this.getAllItems();
         const touchedItems: SavedLinkItem[] = [];
         const platform = getIdentityPlatform(downloaderType);
+        const isTwitter = isTwitterDownloader(downloaderType);
 
         for (const rawUrl of urls) {
             const url = rawUrl.trim();
@@ -385,19 +395,25 @@ class SavedLinksManager {
             }
 
             const now = toIso8601WithMs();
-            const resolvedKey =
-                platform !== null
-                    ? contentKeys[url] ||
-                      extractLocalContentKey(url, downloaderType) ||
-                      undefined
-                    : undefined;
+            const resolvedKey = isTwitter
+                ? extractLocalContentKey(url, downloaderType)
+                : platform
+                  ? contentKeys[url] ||
+                    extractLocalContentKey(url, downloaderType)
+                  : null;
 
             // 查找所有匹配当前链接或相同内容标识的已有记录 (涵盖有效记录与已软删除记录)
             const matchingIndices: number[] = [];
             items.forEach((item, idx) => {
                 if (
                     item.url === url ||
-                    (resolvedKey && item.contentKey === resolvedKey)
+                    (resolvedKey &&
+                        (isTwitter
+                            ? extractLocalContentKey(
+                                  item.url,
+                                  item.downloaderType
+                              )
+                            : item.contentKey) === resolvedKey)
                 ) {
                     matchingIndices.push(idx);
                 }
@@ -431,6 +447,7 @@ class SavedLinksManager {
                     );
                     winner.downloaderType = downloaderType;
                     winner.cachedUrls = null;
+                    winner.preheatAttempt = undefined;
                     winner.preheatState = 'unpreheated';
                     winner.preheatError = null;
                 } else if (
@@ -526,7 +543,8 @@ class SavedLinksManager {
             | { state: 'preheating'; taskId?: string }
             | { state: 'preheated'; cachedUrls: string[] }
             | { state: 'failed'; error: string }
-            | { state: 'unpreheated' }
+            | { state: 'unpreheated' },
+        expected?: { downloaderType: AllDownloaderType; attemptId?: string }
     ): SavedLinkItem | null {
         const items = this.getAllItems();
         const idx = items.findIndex(item => isSameId(item.id, id));
@@ -535,6 +553,15 @@ class SavedLinksManager {
         }
 
         const current = items[idx];
+        if (
+            expected &&
+            (current.isDeleted ||
+                current.downloaderType !== expected.downloaderType ||
+                (expected.attemptId &&
+                    current.preheatAttempt?.id !== expected.attemptId))
+        ) {
+            return null;
+        }
         if (result.state === 'preheating') {
             items[idx] = {
                 ...current,

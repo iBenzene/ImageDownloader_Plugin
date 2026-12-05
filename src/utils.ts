@@ -3,12 +3,15 @@
 import {
     LIVE_CACHE_PREFIX,
     SHORT_DOWNLOADER_NAMES,
+    TWITTER_DOWNLOADERS,
+    TWITTER_HOSTS,
     XHS_DOWNLOADERS
 } from './constants';
 import {
     AllDownloaderType,
     LivePhotoMediaItem,
     SupportedDownloaderType,
+    TwitterDownloaderType,
     XhsDownloaderType
 } from './types';
 
@@ -246,10 +249,51 @@ export const isXhsDownloader = (
     return (XHS_DOWNLOADERS as readonly string[]).includes(downloader);
 };
 
+export const isTwitterDownloader = (
+    downloader: string
+): downloader is TwitterDownloaderType => {
+    return (TWITTER_DOWNLOADERS as readonly string[]).includes(downloader);
+};
+
+/** 将旧域名, 分享链接和媒体浮层统一到同一个帖子地址 */
+export const resolveTwitterStatusUrl = (
+    href: string
+): { noteId: string; url: string; media?: 'photo' | 'video' } | null => {
+    try {
+        const url = new URL(href);
+        if (
+            !['http:', 'https:'].includes(url.protocol) ||
+            url.username ||
+            url.password ||
+            url.port ||
+            !TWITTER_HOSTS.includes(url.hostname)
+        ) {
+            return null;
+        }
+        const match = url.pathname.match(
+            /^\/(?:[a-z\d_]+|i\/web)\/status\/([1-9]\d*)(?:\/(photo|video)\/[1-9]\d*)?\/?$/i
+        );
+        if (match) {
+            return {
+                media: match[2]?.toLowerCase() as 'photo' | 'video' | undefined,
+                noteId: match[1],
+                url: `https://x.com/i/web/status/${match[1]}`
+            };
+        }
+    } catch {
+        return null;
+    }
+    return null;
+};
+
 export const isSupportedDownloader = (
     downloader: string
 ): downloader is SupportedDownloaderType => {
-    return isXhsDownloader(downloader) || downloader === '哔哩哔哩视频下载器';
+    return (
+        isXhsDownloader(downloader) ||
+        isTwitterDownloader(downloader) ||
+        downloader === '哔哩哔哩视频下载器'
+    );
 };
 
 export const getShortDownloaderName = (
@@ -266,6 +310,10 @@ export const extractLocalContentKey = (
     rawUrl: string,
     downloader: string
 ): string | null => {
+    if (isTwitterDownloader(downloader)) {
+        const status = resolveTwitterStatusUrl(rawUrl);
+        return status ? `twitter:${status.noteId}` : null;
+    }
     const platform = getIdentityPlatform(downloader);
     if (!platform) {
         return null;
@@ -573,8 +621,16 @@ export const inferFileExtension = (
 ): string => {
     try {
         const u = new URL(mediaUrl);
-        const pathname = u.pathname;
-        const lastSeg = pathname.split('/').pop() || '';
+        const format = u.searchParams.get('format')?.toLowerCase();
+        if (
+            u.hostname === 'pbs.twimg.com' &&
+            u.pathname.startsWith('/media/') &&
+            format &&
+            ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif'].includes(format)
+        ) {
+            return format;
+        }
+        const lastSeg = u.pathname.split('/').pop() || '';
         const dotIndex = lastSeg.lastIndexOf('.');
         if (dotIndex !== -1 && dotIndex < lastSeg.length - 1) {
             const ext = lastSeg
@@ -626,6 +682,9 @@ export const buildMediaFilename = (options: {
     } = options;
     const localKey = extractLocalContentKey(sourceUrl, downloaderType);
     let noteTag = localKey ? localKey.replace(/:/g, '-') : '';
+    if (!noteTag && isTwitterDownloader(downloaderType)) {
+        noteTag = 'twitter-media';
+    }
     if (!noteTag) {
         // 尝试从短链接或路径尾部提取标识符
         try {

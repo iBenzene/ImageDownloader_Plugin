@@ -9,7 +9,11 @@
 export type XhsDownloaderType =
     '小红书图片下载器' | '小红书实况图片下载器' | '小红书视频下载器';
 
-export type SupportedDownloaderType = XhsDownloaderType | '哔哩哔哩视频下载器';
+export type TwitterDownloaderType =
+    'Twitter (X) 图片下载器' | 'Twitter (X) 视频下载器';
+
+export type SupportedDownloaderType =
+    XhsDownloaderType | TwitterDownloaderType | '哔哩哔哩视频下载器';
 
 export type AllDownloaderType =
     | XhsDownloaderType
@@ -18,8 +22,7 @@ export type AllDownloaderType =
     | '哔哩哔哩视频下载器'
     | 'Pixiv 插画下载器'
     | 'Pixiv 动图下载器'
-    | 'Twitter (X) 图片下载器'
-    | 'Twitter (X) 视频下载器'
+    | TwitterDownloaderType
     | (string & {});
 
 /** 收藏记录在客户端的下载结果状态, 对齐 iOS SavedLinkStatus */
@@ -237,7 +240,7 @@ export interface TaskItem {
 
 /** 页面笔记上下文提取结果 */
 export interface PageNoteContext {
-    /** 小红书笔记 ID 或 B 站稿件与分 P 标识 */
+    /** 小红书笔记 ID, B 站稿件与分 P 标识或 X 帖子 ID */
     noteId: string;
     /** 附带必要安全鉴权凭据的完整访问地址 */
     url: string;

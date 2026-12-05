@@ -56,7 +56,7 @@ export class BilibiliPageAdapter extends XhsPageAdapter {
         const context: PageNoteContext = {
             ...resolved,
             detectedDownloader: '哔哩哔哩视频下载器',
-            detectionReason: '已识别为哔哩哔哩视频',
+            detectionReason: '已识别为视频',
             selectedDownloader: null,
             title: title || `哔哩哔哩视频 ${resolved.noteId}`,
             viewMode: 'standalone'

@@ -12,6 +12,8 @@ import { AllDownloaderType, LivePhotoMediaItem, MediaSubTask } from './types';
 import {
     buildMediaFilename,
     decodeLiveCachedUrls,
+    extractLocalContentKey,
+    isTwitterDownloader,
     isSupportedDownloader,
     unescapeMediaUrl
 } from './utils';
@@ -112,7 +114,8 @@ class DownloadService {
         const total = urls.length;
         const isVideo =
             downloaderType === '小红书视频下载器' ||
-            downloaderType === '哔哩哔哩视频下载器';
+            downloaderType === '哔哩哔哩视频下载器' ||
+            downloaderType === 'Twitter (X) 视频下载器';
         urls.forEach((rawUrl, idx) => {
             const cleanUrl = unescapeMediaUrl(rawUrl);
             const mediaNum = idx + 1;
@@ -161,7 +164,7 @@ class DownloadService {
         const settings = storage.getSettings();
 
         if (!isSupportedDownloader(options.downloaderType)) {
-            const msg = `仅支持小红书与哔哩哔哩下载器（${options.downloaderType}暂不支持在浏览器端下载）`;
+            const msg = `浏览器端暂不支持「${options.downloaderType}」`;
             logger.warn(msg, { context: options.url, taskId: options.taskId });
             return {
                 cacheDownloadFailed: false,
@@ -190,11 +193,24 @@ class DownloadService {
             };
         }
 
-        const matchedSaved =
+        const isTwitter = isTwitterDownloader(options.downloaderType);
+        const saved =
             (options.savedLinkId
                 ? savedLinksManager.getItemById(options.savedLinkId)
-                : undefined) ||
-            savedLinksManager.getActiveItemByUrl(options.url);
+                : undefined) ??
+            savedLinksManager.getActiveItemByUrl(
+                options.url,
+                isTwitter
+                    ? extractLocalContentKey(
+                          options.url,
+                          options.downloaderType
+                      )
+                    : null
+            );
+        const matchedSaved =
+            isTwitter && saved?.downloaderType !== options.downloaderType
+                ? undefined
+                : saved;
 
         let subTasks: MediaSubTask[] = [];
         let logicalMediaCount = 0;
@@ -607,21 +623,18 @@ class DownloadService {
         });
         options.onHistoryRecorded?.(history.id);
 
-        if (options.savedLinkId) {
+        const activeSaved = options.savedLinkId
+            ? savedLinksManager.getItemById(options.savedLinkId)
+            : savedLinksManager.getActiveItemByUrl(options.url);
+        if (
+            activeSaved &&
+            (!isTwitterDownloader(options.downloaderType) ||
+                activeSaved.downloaderType === options.downloaderType)
+        ) {
             savedLinksManager.updateStatus(
-                options.savedLinkId,
+                activeSaved.id,
                 options.isSuccess ? 'success' : 'failure'
             );
-        } else {
-            const activeSaved = savedLinksManager.getActiveItemByUrl(
-                options.url
-            );
-            if (activeSaved) {
-                savedLinksManager.updateStatus(
-                    activeSaved.id,
-                    options.isSuccess ? 'success' : 'failure'
-                );
-            }
         }
 
         syncCoordinator.scheduleSync('download_completed', 500, {

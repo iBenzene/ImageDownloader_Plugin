@@ -22,6 +22,12 @@ const userscriptHeader = `// ==UserScript==
 // @match        https://www.bilibili.com/*
 // @match        https://bilibili.com/*
 // @match        https://m.bilibili.com/*
+// @match        https://x.com/*
+// @match        https://www.x.com/*
+// @match        https://mobile.x.com/*
+// @match        https://twitter.com/*
+// @match        https://www.twitter.com/*
+// @match        https://mobile.twitter.com/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_download
 // @grant        GM_getValue
@@ -37,6 +43,7 @@ const userscriptHeader = `// ==UserScript==
 // @connect      xiaohongshu.com
 // @connect      xhslink.com
 // @connect      xhslink.cn
+// @connect      twimg.com
 // @connect      *
 // @run-at       document-idle
 // ==/UserScript==

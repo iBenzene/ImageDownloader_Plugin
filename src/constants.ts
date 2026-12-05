@@ -4,6 +4,7 @@ import {
     AllDownloaderType,
     LogLevel,
     PluginSettings,
+    TwitterDownloaderType,
     XhsDownloaderType
 } from './types';
 
@@ -13,6 +14,20 @@ export const XHS_DOWNLOADERS: readonly XhsDownloaderType[] = [
     '小红书视频下载器',
     '小红书实况图片下载器'
 ] as const;
+
+export const TWITTER_DOWNLOADERS: readonly TwitterDownloaderType[] = [
+    'Twitter (X) 图片下载器',
+    'Twitter (X) 视频下载器'
+] as const;
+
+export const TWITTER_HOSTS = [
+    'x.com',
+    'www.x.com',
+    'mobile.x.com',
+    'twitter.com',
+    'www.twitter.com',
+    'mobile.twitter.com'
+];
 
 /** 客户端支持的完整下载器列表, 保持与 iOS 端名称对齐 */
 export const ALL_DOWNLOADERS: readonly AllDownloaderType[] = [
@@ -24,8 +39,7 @@ export const ALL_DOWNLOADERS: readonly AllDownloaderType[] = [
     '哔哩哔哩视频下载器',
     'Pixiv 插画下载器',
     'Pixiv 动图下载器',
-    'Twitter (X) 图片下载器',
-    'Twitter (X) 视频下载器'
+    ...TWITTER_DOWNLOADERS
 ] as const;
 
 /** 界面展示使用的下载器短名称映射 */

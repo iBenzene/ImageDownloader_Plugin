@@ -71,25 +71,34 @@ class PreheatService {
             if (options.isCurrent?.() === false) break;
             const item = options.items[idx];
             const currentLine = idx + 1;
+            const expected = { downloaderType: item.downloaderType };
 
             if (options.signal?.aborted) {
                 if (item.savedLinkId) {
-                    savedLinksManager.updatePreheatResult(item.savedLinkId, {
-                        error: '预热已取消',
-                        state: 'failed'
-                    });
+                    savedLinksManager.updatePreheatResult(
+                        item.savedLinkId,
+                        {
+                            error: '预热已取消',
+                            state: 'failed'
+                        },
+                        expected
+                    );
                 }
                 failedUrls.push({ error: '预热已取消', url: item.url });
                 break;
             }
 
             if (!isSupportedDownloader(item.downloaderType)) {
-                const unsupMsg = `仅支持小红书与哔哩哔哩资源预热（当前类型：${item.downloaderType}）`;
+                const unsupMsg = `浏览器端暂不支持预热「${item.downloaderType}」`;
                 if (item.savedLinkId) {
-                    savedLinksManager.updatePreheatResult(item.savedLinkId, {
-                        error: unsupMsg,
-                        state: 'failed'
-                    });
+                    savedLinksManager.updatePreheatResult(
+                        item.savedLinkId,
+                        {
+                            error: unsupMsg,
+                            state: 'failed'
+                        },
+                        expected
+                    );
                 }
                 failedUrls.push({ error: unsupMsg, url: item.url });
                 options.onProgress?.({
@@ -107,12 +116,28 @@ class PreheatService {
                     : undefined) ||
                 savedLinksManager.getActiveItemByUrl(item.url);
 
-            if (targetSaved) {
-                savedLinksManager.updatePreheatResult(targetSaved.id, {
-                    state: 'preheating',
-                    taskId: options.taskId
-                });
-            }
+            const pending =
+                targetSaved &&
+                savedLinksManager.updatePreheatResult(
+                    targetSaved.id,
+                    {
+                        state: 'preheating',
+                        taskId: options.taskId
+                    },
+                    expected
+                );
+            const finishPreheat = (
+                result:
+                    | { state: 'preheated'; cachedUrls: string[] }
+                    | { state: 'failed'; error: string }
+            ): void => {
+                if (pending) {
+                    savedLinksManager.updatePreheatResult(pending.id, result, {
+                        ...expected,
+                        attemptId: pending.preheatAttempt?.id
+                    });
+                }
+            };
 
             options.onProgress?.({
                 currentUrlIndex: currentLine,
@@ -143,12 +168,10 @@ class PreheatService {
                     const errMsg =
                         verification.reason ||
                         '未能确认资源已写入服务端对象存储';
-                    if (targetSaved) {
-                        savedLinksManager.updatePreheatResult(targetSaved.id, {
-                            error: errMsg,
-                            state: 'failed'
-                        });
-                    }
+                    finishPreheat({
+                        error: errMsg,
+                        state: 'failed'
+                    });
                     failedUrls.push({ error: errMsg, url: item.url });
                     logger.warn(
                         `[${currentLine} / ${total}] 预热未确认成功，${errMsg}`,
@@ -169,12 +192,10 @@ class PreheatService {
                 cachedUrlsBySourceUrl[item.url] = verification.cachedUrls;
                 totalCachedCount += verification.cachedUrls.length;
 
-                if (targetSaved) {
-                    savedLinksManager.updatePreheatResult(targetSaved.id, {
-                        cachedUrls: verification.cachedUrls,
-                        state: 'preheated'
-                    });
-                }
+                finishPreheat({
+                    cachedUrls: verification.cachedUrls,
+                    state: 'preheated'
+                });
 
                 logger.info(
                     `[${currentLine} / ${total}] 预热成功，已缓存 ${verification.cachedUrls.length} 个资源`,
@@ -190,12 +211,10 @@ class PreheatService {
             } catch (err) {
                 if (options.isCurrent?.() === false) break;
                 const errMsg = err instanceof Error ? err.message : String(err);
-                if (targetSaved) {
-                    savedLinksManager.updatePreheatResult(targetSaved.id, {
-                        error: errMsg,
-                        state: 'failed'
-                    });
-                }
+                finishPreheat({
+                    error: errMsg,
+                    state: 'failed'
+                });
                 failedUrls.push({ error: errMsg, url: item.url });
                 logger.error(
                     `[${currentLine} / ${total}] 预热过程发生错误，${errMsg}`,

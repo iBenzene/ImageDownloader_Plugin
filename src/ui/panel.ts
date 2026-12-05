@@ -1,6 +1,7 @@
 // src/ui/panel.ts
 
 import { checkConnectionAndFeatures } from '../api';
+import { TWITTER_HOSTS } from '../constants';
 import { getGmBridge } from '../gmAdapter';
 import { historyManager } from '../history';
 import { logger } from '../logger';
@@ -21,7 +22,9 @@ import {
     extractLocalContentKey,
     extractUrlsFromInput,
     isSameId,
-    isSupportedDownloader
+    isSupportedDownloader,
+    isTwitterDownloader,
+    resolveTwitterStatusUrl
 } from '../utils';
 import { pageAdapter } from '../pageAdapter';
 import {
@@ -137,6 +140,7 @@ export class BenbenPluginUI {
     private logKeyword = '';
     private showBatchInput = false;
     private batchInputText = '';
+    private batchDownloader: SupportedDownloaderType | null = null;
     private diagnosticResult: ConnectionCheckResult | null = null;
     private isRunningDiagnostics = false;
     private settingsDraft: PluginSettings | null = null;
@@ -231,7 +235,7 @@ export class BenbenPluginUI {
         if (host.includes('pixiv.net')) {
             return 'pixiv';
         }
-        if (host.includes('twitter.com') || host.includes('x.com')) {
+        if (TWITTER_HOSTS.includes(host)) {
             return 'x';
         }
         if (host.includes('miyoushe.com') || host.includes('hoyolab.com')) {
@@ -252,8 +256,23 @@ export class BenbenPluginUI {
             this.settingsSaved = false;
             this.diagnosticResult = null;
         };
-        this.shadowRoot?.addEventListener('input', captureSettings);
-        this.shadowRoot?.addEventListener('change', captureSettings);
+        this.shadowRoot?.addEventListener('input', e => {
+            captureSettings(e);
+            const target = e.target as HTMLTextAreaElement;
+            if (target.matches('[data-input="batch-text"]')) {
+                this.batchInputText = target.value;
+            }
+        });
+        this.shadowRoot?.addEventListener('change', e => {
+            captureSettings(e);
+            const target = e.target as HTMLSelectElement;
+            if (
+                target.matches('[data-input="batch-downloader"]') &&
+                isSupportedDownloader(target.value)
+            ) {
+                this.batchDownloader = target.value;
+            }
+        });
         this.shadowRoot?.addEventListener('submit', e => {
             const form = e.target as HTMLFormElement;
             if (!form.matches('form[data-form="settings"]')) {
@@ -396,7 +415,11 @@ export class BenbenPluginUI {
 
         const effectiveType = pageAdapter.getEffectiveDownloader(ctx);
         const needsChoice = !effectiveType;
-        const typePills = renderTypePillsHtml(effectiveType, needsChoice);
+        const typePills = renderTypePillsHtml(
+            effectiveType,
+            needsChoice,
+            this.detectPlatform()
+        );
 
         const isPrimaryDownload = settings.defaultAction === 'download';
         const primaryLabel = isPrimaryDownload ? '下载媒体' : '收藏链接';
@@ -410,12 +433,18 @@ export class BenbenPluginUI {
 
         const activeTask = taskQueue.getActiveTaskForUrl(ctx.url);
         const latestTask = activeTask ?? taskQueue.getLatestTaskForUrl(ctx.url);
-        const savedItem = savedLinksManager.getActiveItemByUrl(
+        const saved = savedLinksManager.getActiveItemByUrl(
             ctx.url,
             effectiveType
                 ? extractLocalContentKey(ctx.url, effectiveType)
                 : null
         );
+        const savedItem =
+            effectiveType &&
+            isTwitterDownloader(effectiveType) &&
+            saved?.downloaderType !== effectiveType
+                ? undefined
+                : saved;
         const isPreparingSave = this.preparingSaveUrls.has(ctx.url);
         const hasPendingDuplicate = Boolean(
             this.duplicatePrompt?.urls.includes(ctx.url)
@@ -579,17 +608,33 @@ export class BenbenPluginUI {
         const batchToggleText = this.showBatchInput
             ? '收起批量'
             : '手动输入/批量';
+        const platform = this.detectPlatform();
+        const effectiveType = pageAdapter.getEffectiveDownloader(ctx);
+        const batchDownloader =
+            this.batchDownloader ??
+            (platform === 'bili'
+                ? '哔哩哔哩视频下载器'
+                : platform === 'x'
+                  ? (effectiveType ?? 'Twitter (X) 图片下载器')
+                  : '小红书图片下载器');
+        const selected = (downloader: SupportedDownloaderType): string =>
+            downloader === batchDownloader ? 'selected' : '';
+        const typePills =
+            platform === 'x'
+                ? renderTypePillsHtml(effectiveType, !effectiveType, platform)
+                : '';
         const noteRow = ctx
             ? `
         <div class="bb-current-row">
           <div class="bb-current-note-title" title="${escapeHtml(ctx.title)}">当前笔记：${escapeHtml(ctx.title)}</div>
+          ${typePills}
           <button type="button" class="bb-btn bb-btn-sm" data-action="current-download">下载</button>
           <button type="button" class="bb-btn bb-btn-sm" data-action="current-save">收藏</button>
         </div>
       `
             : `
         <div class="bb-current-row">
-          <span class="bb-current-note-sub">未在笔记详情页，可从下方或手动粘贴链接执行操作</span>
+          <span class="bb-current-note-sub">未在详情页，可手动粘贴链接执行操作</span>
         </div>
       `;
 
@@ -600,11 +645,12 @@ export class BenbenPluginUI {
             data-input="batch-text">${escapeHtml(this.batchInputText)}</textarea>
           <div style="display: flex; gap: 6px; justify-content: flex-end;">
             <select class="bb-select" style="width: auto;" data-input="batch-downloader">
-              <option value="小红书图片下载器">小红书图片</option>
-              <option value="小红书实况图片下载器">小红书实况</option>
-              <option value="小红书视频下载器">小红书视频</option>
-              <option value="哔哩哔哩视频下载器"
-                ${this.detectPlatform() === 'bili' ? 'selected' : ''}>哔哩哔哩视频</option>
+              <option value="小红书图片下载器" ${selected('小红书图片下载器')}>小红书图片</option>
+              <option value="小红书实况图片下载器" ${selected('小红书实况图片下载器')}>小红书实况</option>
+              <option value="小红书视频下载器" ${selected('小红书视频下载器')}>小红书视频</option>
+              <option value="哔哩哔哩视频下载器" ${selected('哔哩哔哩视频下载器')}>哔哩哔哩视频</option>
+              <option value="Twitter (X) 图片下载器" ${selected('Twitter (X) 图片下载器')}>Twitter (X) 图片</option>
+              <option value="Twitter (X) 视频下载器" ${selected('Twitter (X) 视频下载器')}>Twitter (X) 视频</option>
             </select>
             <button type="button" class="bb-btn bb-btn-sm" data-action="submit-batch-save">批量收藏</button>
             <button type="button" class="bb-btn bb-btn-primary bb-btn-sm"
@@ -1242,7 +1288,7 @@ export class BenbenPluginUI {
             const downloader = pageAdapter.getEffectiveDownloader(ctx);
             if (!downloader) {
                 this.openPanel();
-                alert('无法确认当前笔记类型，请先选择「图片 / 视频 / 实况」');
+                alert('请先选择要处理的媒体类型');
                 return;
             }
             taskQueue.enqueueTask({
@@ -1262,7 +1308,7 @@ export class BenbenPluginUI {
             const downloader = pageAdapter.getEffectiveDownloader(ctx);
             if (!downloader) {
                 this.openPanel();
-                alert('无法确认当前笔记类型，请先选择「图片 / 视频 / 实况」');
+                alert('请先选择要处理的媒体类型');
                 return;
             }
             await this.handleSaveFlow(
@@ -1291,25 +1337,28 @@ export class BenbenPluginUI {
                 alert('未找到有效链接，请输入至少一行链接');
                 return;
             }
+            const urls = isTwitterDownloader(downloader)
+                ? extraction.urls.map(
+                      url => resolveTwitterStatusUrl(url)?.url ?? url
+                  )
+                : extraction.urls;
+            this.batchInputText = '';
+            if (textarea) {
+                textarea.value = '';
+            }
             if (action === 'submit-batch-save') {
                 await this.handleSaveFlow(
-                    extraction.urls,
+                    urls,
                     downloader,
-                    `批量收藏（${extraction.urls.length} 个链接）`
+                    `批量收藏（${urls.length} 个链接）`
                 );
-                if (textarea) {
-                    textarea.value = '';
-                }
             } else {
                 taskQueue.enqueueTask({
                     downloaderType: downloader,
-                    title: `批量下载（${extraction.urls.length} 个链接）`,
+                    title: `批量下载（${urls.length} 个链接）`,
                     type: 'download',
-                    urls: extraction.urls
+                    urls
                 });
-                if (textarea) {
-                    textarea.value = '';
-                }
             }
             return;
         }

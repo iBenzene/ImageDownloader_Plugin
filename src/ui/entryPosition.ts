@@ -1,5 +1,9 @@
 // src/ui/entryPosition.ts
 
+import { TWITTER_HOSTS } from '../constants';
+import { findTwitterPost } from '../twitterPageAdapter';
+import { resolveTwitterStatusUrl } from '../utils';
+
 export interface EntryPositionState {
     noteKey?: string;
     manual?: { x: number; y: number };
@@ -83,6 +87,38 @@ export const positionEntryBar = (
             bar,
             view,
             state?.manual ?? { x: right - barRect.width / 2, y }
+        );
+        return;
+    }
+    if (TWITTER_HOSTS.includes(view.location.hostname)) {
+        const status = resolveTwitterStatusUrl(view.location.href);
+        const modal = status?.media
+            ? doc.querySelector('#layers [aria-modal="true"]')
+            : null;
+        const anchor = modal ?? (status && findTwitterPost(doc, status.noteId));
+        const rect = anchor?.getBoundingClientRect();
+        bar.style.visibility = 'hidden';
+        if (
+            !rect ||
+            rect.width <= 0 ||
+            rect.bottom <= 0 ||
+            rect.top >= view.innerHeight
+        ) {
+            return;
+        }
+        const left = Math.max(8, rect.left + 8);
+        const right = Math.min(view.innerWidth - 8, rect.right - 8);
+        bar.style.maxWidth = `${Math.max(0, right - left)}px`;
+        bar.style.visibility = 'visible';
+        placeEntryBar(
+            bar,
+            view,
+            state?.manual ?? {
+                x: (left + right) / 2,
+                y:
+                    Math.max(8, rect.top + 8) +
+                    bar.getBoundingClientRect().height / 2
+            }
         );
         return;
     }
@@ -257,7 +293,7 @@ export const observeEntryPosition = (
         resize.observe(doc.body);
         const mediaQuery =
             '#noteContainer, .note-container, .media-container, .player-container, .note-slider, ' +
-            '#viewbox_report .video-info-meta, #bilibili-player';
+            '#viewbox_report .video-info-meta, #bilibili-player, article[data-testid="tweet"], #layers [aria-modal="true"]';
         // 在单页路由切换或图片懒加载完成后重新捕获媒体节点
         const observeMedia = () => {
             resize.disconnect();
