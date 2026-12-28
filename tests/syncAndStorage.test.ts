@@ -2,7 +2,8 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resetGmBridge } from '../src/gmAdapter';
+import { getGmBridge, resetGmBridge, setGmBridge } from '../src/gmAdapter';
+import { historyManager } from '../src/history';
 import { savedLinksManager } from '../src/savedLinks';
 import { storage } from '../src/storage';
 import { syncCoordinator } from '../src/sync';
@@ -64,14 +65,86 @@ test('Server namespace isolation switches local spaces and cursors cleanly', () 
     );
 });
 
-test('180-second buffered since calculation', () => {
-    const lastSynced = '2026-10-27T01:00:00.000Z';
-    const since = syncCoordinator.computeBufferedSince(lastSynced, true);
-    // 180 seconds earlier is 00:57:00.000Z
-    assert.equal(since, '2026-10-27T00:57:00.000Z');
+test('Sync bootstraps each cursor, then pulls late writes with old edit dates', async () => {
+    storage.saveSettings({
+        incrementalSync: true,
+        serverToken: 'token',
+        serverUrl: 'https://server.com/api'
+    });
+    const namespace = storage.getActiveNamespace();
+    const syncedAt = '2026-12-27T00:00:00.000Z';
+    storage.setSavedLinksLastSyncedAt(syncedAt);
+    storage.setHistoryLastSyncedAt(syncedAt);
 
-    // Disabled incremental returns null
-    assert.equal(syncCoordinator.computeBufferedSince(lastSynced, false), null);
+    const oldDate = '2026-12-25T17:10:00.000Z';
+    const record = {
+        created_at: oldDate,
+        downloader: '小红书图片下载器',
+        id: '90ec2794-4af9-4ae1-88c8-aa321c6282e6',
+        is_deleted: false,
+        updated_at: oldDate,
+        url: 'https://www.xiaohongshu.com/explore/111111111111111111111111'
+    };
+    let phase = 'bootstrap';
+    let responseCount = 0;
+    setGmBridge({
+        ...getGmBridge(),
+        async httpRequest(options) {
+            const url = new URL(options.url);
+            const collection = url.pathname.includes('history')
+                ? 'history'
+                : 'saved-links';
+            const initial = `v1:json:${collection}:0`;
+            assert.equal(url.searchParams.has('since'), false);
+            assert.equal(
+                url.searchParams.get('cursor'),
+                phase === 'delta' ? initial : null
+            );
+            const records =
+                phase !== 'delta'
+                    ? []
+                    : [
+                          collection === 'history'
+                              ? { ...record, is_success: true, media_count: 1 }
+                              : { ...record, status: 'none' }
+                      ];
+            const responseText = JSON.stringify({
+                cursor:
+                    phase === 'bootstrap' ? initial : `v1:json:${collection}:1`,
+                records,
+                syncedAt
+            });
+            responseCount++;
+            return {
+                headers: '',
+                response: responseText,
+                responseText,
+                status: 200,
+                statusText: 'OK'
+            };
+        }
+    });
+
+    const first = await syncCoordinator.syncNow();
+    assert.ok(first.history.ok && first.savedLinks.ok);
+    phase = 'delta';
+    const delta = await syncCoordinator.syncNow();
+    assert.equal(delta.savedLinks.pulledCount, 1);
+    assert.equal(delta.history.pulledCount, 1);
+    assert.equal(savedLinksManager.getVisibleItems()[0].timestamp, oldDate);
+    assert.equal(historyManager.getVisibleItems()[0].timestamp, oldDate);
+    assert.equal(
+        storage.getSyncCursor('saved_links', namespace),
+        'v1:json:saved-links:1'
+    );
+    assert.equal(
+        storage.getSyncCursor('history', namespace),
+        'v1:json:history:1'
+    );
+    phase = 'full';
+    const full = await syncCoordinator.syncNow({ forceFull: true });
+    assert.ok(full.history.ok && full.savedLinks.ok);
+    assert.equal(responseCount, 6);
 });
 
 test('SavedLinks duplicate handling and restoring deleted links', () => {

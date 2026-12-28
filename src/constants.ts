@@ -59,9 +59,6 @@ export const SHORT_DOWNLOADER_NAMES: Record<string, string> = {
 /** 实况图片成对缓存的特征前缀 */
 export const LIVE_CACHE_PREFIX = '__LIVE_CACHE__';
 
-/** 增量同步安全时间缓冲, 设为 180 秒以容纳时钟微小偏差, 对齐 iOS 客户端实现 */
-export const INCREMENTAL_SYNC_BUFFER_MS = 180 * 1000;
-
 /** 本地持久化列表容量上限, 超出时按策略清理已同步数据 */
 export const MAX_SAVED_LINKS = 500;
 export const MAX_HISTORY_ITEMS = 500;

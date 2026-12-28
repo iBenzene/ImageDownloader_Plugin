@@ -246,6 +246,27 @@ class StorageManager {
         this.notifyTabs('saved_links');
     }
 
+    public getSyncCursor(
+        collection: 'history' | 'saved_links',
+        namespace: string
+    ): string | null {
+        return getGmBridge().getValue<string | null>(
+            this.nsKey(`${collection}_cursor`, namespace),
+            null
+        );
+    }
+
+    public setSyncCursor(
+        collection: 'history' | 'saved_links',
+        cursor: string | null,
+        namespace: string
+    ): void {
+        getGmBridge().setValue(
+            this.nsKey(`${collection}_cursor`, namespace),
+            cursor
+        );
+    }
+
     public getSavedLinksLastSyncedAt(namespace?: string): string | null {
         return getGmBridge().getValue<string | null>(
             this.nsKey('saved_links_last_synced_at', namespace),

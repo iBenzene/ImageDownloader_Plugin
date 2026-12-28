@@ -1,7 +1,7 @@
 // src/sync.ts
 
 import { ApiError, syncHistoryApi, syncSavedLinksApi } from './api';
-import { INCREMENTAL_SYNC_BUFFER_MS, STORAGE_KEYS } from './constants';
+import { STORAGE_KEYS } from './constants';
 import { historyManager, toHistoryAPI } from './history';
 import { logger } from './logger';
 import { savedLinksManager, toSavedLinkAPI } from './savedLinks';
@@ -118,24 +118,6 @@ class SyncCoordinator {
     }
 
     /**
-     * 计算增量同步的安全时间起始点
-     * 依据上次同步时间戳减去 180 秒时钟容差缓冲, 全量模式或首次同步返回 null
-     */
-    public computeBufferedSince(
-        lastSyncedAt: string | null,
-        incrementalSync: boolean
-    ): string | null {
-        if (!incrementalSync || !lastSyncedAt) {
-            return null;
-        }
-        const ms = parseTimestampMs(lastSyncedAt);
-        if (!ms) {
-            return null;
-        }
-        return toIso8601WithMs(ms - INCREMENTAL_SYNC_BUFFER_MS);
-    }
-
-    /**
      * 执行收藏记录的远端双向同步
      * 向远端提交本地变更快照, 随后接收远端更新并持久化游标
      */
@@ -181,27 +163,21 @@ class SyncCoordinator {
             }
             const apiItems = dirtyItems.map(toSavedLinkAPI);
 
-            // 计算增量查询起始时间
-            const lastSyncedAt =
-                storage.getSavedLinksLastSyncedAt(targetNamespace);
-            const useIncremental = options?.forceFull
-                ? false
-                : settings.incrementalSync;
-            const since = this.computeBufferedSince(
-                lastSyncedAt,
-                useIncremental
-            );
+            // 缺少游标时先全量拉取, 以补齐旧版增量可能遗漏的记录
+            const cursor =
+                settings.incrementalSync && !options?.forceFull
+                    ? storage.getSyncCursor('saved_links', targetNamespace)
+                    : null;
 
             logger.debug(
-                `开始同步收藏（${formatSyncReason(options?.reason)}），待推送 ${apiItems.length} 条，${since ? '增量模式' : '全量模式'}`,
-                since ? { context: `游标起点 ${since}` } : undefined
+                `开始同步收藏（${formatSyncReason(options?.reason)}），待推送 ${apiItems.length} 条，${cursor ? '增量模式' : '全量模式'}`
             );
 
             const response = await syncSavedLinksApi({
+                cursor,
                 records: apiItems,
                 settings,
-                signal: options?.signal,
-                since
+                signal: options?.signal
             });
 
             // 串行写入持久化, 先释放无冲突脏标记, 再合并远端结果并推进同步游标
@@ -212,6 +188,13 @@ class SyncCoordinator {
                 );
                 savedLinksManager.mergeRemoteRecords(
                     response.records,
+                    targetNamespace
+                );
+                storage.setSyncCursor(
+                    'saved_links',
+                    typeof response.cursor === 'string'
+                        ? response.cursor
+                        : null,
                     targetNamespace
                 );
                 if (
@@ -316,26 +299,20 @@ class SyncCoordinator {
             }
             const apiItems = dirtyItems.map(toHistoryAPI);
 
-            const lastSyncedAt =
-                storage.getHistoryLastSyncedAt(targetNamespace);
-            const useIncremental = options?.forceFull
-                ? false
-                : settings.incrementalSync;
-            const since = this.computeBufferedSince(
-                lastSyncedAt,
-                useIncremental
-            );
+            const cursor =
+                settings.incrementalSync && !options?.forceFull
+                    ? storage.getSyncCursor('history', targetNamespace)
+                    : null;
 
             logger.debug(
-                `开始同步历史（${formatSyncReason(options?.reason)}），待推送 ${apiItems.length} 条，${since ? '增量模式' : '全量模式'}`,
-                since ? { context: `游标起点 ${since}` } : undefined
+                `开始同步历史（${formatSyncReason(options?.reason)}），待推送 ${apiItems.length} 条，${cursor ? '增量模式' : '全量模式'}`
             );
 
             const response = await syncHistoryApi({
+                cursor,
                 records: apiItems,
                 settings,
-                signal: options?.signal,
-                since
+                signal: options?.signal
             });
 
             await storage.serializeWrite(() => {
@@ -345,6 +322,13 @@ class SyncCoordinator {
                 );
                 historyManager.mergeRemoteRecords(
                     response.records,
+                    targetNamespace
+                );
+                storage.setSyncCursor(
+                    'history',
+                    typeof response.cursor === 'string'
+                        ? response.cursor
+                        : null,
                     targetNamespace
                 );
                 if (

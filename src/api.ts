@@ -328,6 +328,7 @@ export const extractMediaUrls = async (options: {
  * 向远端推送本地变更并拉取云端更新
  */
 export const syncSavedLinksApi = async (options: {
+    cursor?: string | null;
     records: SavedLinkItemAPI[];
     since?: string | null;
     settings?: PluginSettings;
@@ -342,6 +343,7 @@ export const syncSavedLinksApi = async (options: {
         settings.serverUrl,
         '/v1/saved-links/sync',
         {
+            cursor: options.cursor || undefined,
             since: options.since || undefined,
             token: settings.serverToken
         }
@@ -396,6 +398,7 @@ export const syncSavedLinksApi = async (options: {
  * 向远端推送本地记录并拉取服务端更新
  */
 export const syncHistoryApi = async (options: {
+    cursor?: string | null;
     records: HistoryItemAPI[];
     since?: string | null;
     settings?: PluginSettings;
@@ -407,6 +410,7 @@ export const syncHistoryApi = async (options: {
     }
 
     const endpoint = buildEndpointUrl(settings.serverUrl, '/v1/history/sync', {
+        cursor: options.cursor || undefined,
         since: options.since || undefined,
         token: settings.serverToken
     });

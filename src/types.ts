@@ -85,6 +85,7 @@ export interface SavedLinksSyncRequest {
 }
 
 export interface SavedLinksSyncResponse {
+    cursor?: string;
     records: SavedLinkItemAPI[];
     syncedAt: string;
 }
@@ -124,6 +125,7 @@ export interface HistorySyncRequest {
 }
 
 export interface HistorySyncResponse {
+    cursor?: string;
     records: HistoryItemAPI[];
     syncedAt: string;
 }
