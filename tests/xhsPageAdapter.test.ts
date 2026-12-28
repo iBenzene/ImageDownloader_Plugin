@@ -5,7 +5,8 @@ import test from 'node:test';
 import {
     determineXhsDownloaderType,
     extractNoteInfoFromInitialState,
-    resolveFullNoteUrlFromPage
+    resolveFullNoteUrlFromPage,
+    XhsPageAdapter
 } from '../src/xhsPageAdapter';
 
 test('extractNoteInfoFromInitialState handles video notes and live photos', () => {
@@ -93,4 +94,24 @@ test('resolveFullNoteUrlFromPage retains xsec_token', () => {
     assert.equal(resolved?.noteId, '777777777777777777777777');
     assert.ok(resolved?.url.includes('xsec_token=TOKEN_XYZ_123'));
     assert.ok(resolved?.url.includes('xsec_source=pc_search'));
+});
+
+test('continuous DOM updates do not postpone a scheduled note check', t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const adapter = new XhsPageAdapter();
+    const evaluate = t.mock.method(adapter, 'evaluateCurrentPage', () => null);
+
+    adapter.scheduleCheck(150);
+    for (let elapsed = 20; elapsed < 150; elapsed += 20) {
+        t.mock.timers.tick(20);
+        adapter.scheduleCheck(150);
+    }
+    assert.equal(evaluate.mock.callCount(), 0);
+
+    t.mock.timers.tick(10);
+    assert.equal(evaluate.mock.callCount(), 1);
+
+    adapter.scheduleCheck(150);
+    t.mock.timers.tick(150);
+    assert.equal(evaluate.mock.callCount(), 2);
 });

@@ -343,8 +343,9 @@ export class XhsPageAdapter {
     }
 
     public scheduleCheck(delayMs = 100): void {
+        // 保留已安排的检查, 避免播放时间持续更新时一直推迟笔记识别
         if (this.checkTimer) {
-            clearTimeout(this.checkTimer);
+            return;
         }
         this.checkTimer = setTimeout(() => {
             this.checkTimer = null;
